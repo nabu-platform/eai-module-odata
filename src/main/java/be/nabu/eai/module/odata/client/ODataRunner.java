@@ -645,6 +645,7 @@ public class ODataRunner {
 				ModifiablePart part = null;
 				byte [] content = null;
 				if (functionInput != null) {
+					boolean patch = "PATCH".equalsIgnoreCase(function.getMethod());
 					MarshallableBinding binding = null;
 					// currently only json
 					String contentType = "application/json";
@@ -657,12 +658,12 @@ public class ODataRunner {
 						((JSONBinding) binding).setAllowRaw(true);
 						// for PATCH services we want to explicitly set "null" values for optional fields if we mapped it
 						// TODO: might want to allow the user to set this explicitly for non-PATCH methods, e.g. in case of wrong method usage (PUT vs PATCH)
-						((JSONBinding) binding).setMarshalExplicitNullValues("PATCH".equalsIgnoreCase(function.getMethod()));
+						((JSONBinding) binding).setMarshalExplicitNullValues(patch);
 					}
 	
 					// update the foreign keys
-					if ("PUT".equalsIgnoreCase(function.getMethod()) || "PATCH".equalsIgnoreCase(function.getMethod()) || "POST".equalsIgnoreCase(function.getMethod())) {
-						scanForForeignKeys(functionInput);
+					if (patch || "PUT".equalsIgnoreCase(function.getMethod()) || "POST".equalsIgnoreCase(function.getMethod())) {
+						scanForForeignKeys(functionInput, patch);
 					}
 					
 					ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -789,7 +790,7 @@ public class ODataRunner {
 	// TODO: currently if we were using integer keys, we can't actually put a string syntax there!
 	// so for integer foreign keys we need to restrict the field and re-add it with a string type in the parser!
 	// when we update foreign keys, we need to use a special syntax
-	private void scanForForeignKeys(ComplexContent content) {
+	void scanForForeignKeys(ComplexContent content, boolean patch) {
 		// for complex keys we might bind the same thing multiple times which is not too bad in and off itself but is a performance hit
 		List<String> alreadyBound = new ArrayList<String>();
 		Map<String, NavigationProperty> applicableProperties = new HashMap<String, NavigationProperty>();
@@ -827,6 +828,12 @@ public class ODataRunner {
 							if (foreignName != null && foreignName.equals(complexName)) {
 								linked.add(potential);
 							}
+						}
+						// Clear a single-valued relationship through its navigation property, not the raw key or @odata.bind.
+						if (patch && !complexBind.getType().isList(complexBind.getProperties()) && !content.has(child.getName())
+								&& content.get(complexName) == null && !linked.isEmpty()
+								&& linked.stream().allMatch(key -> content.has(key.getName()) && content.get(key.getName()) == null)) {
+							content.set(complexName, null);
 						}
 						if (linked.size() == 1) {
 							Object childValue = content.get(linked.get(0).getName());
@@ -876,7 +883,7 @@ public class ODataRunner {
 			else if (child.getType() instanceof ComplexType) {
 				Object object = content.get(child.getName());
 				if (object instanceof ComplexContent) {
-					scanForForeignKeys((ComplexContent) object);
+					scanForForeignKeys((ComplexContent) object, patch);
 				}
 				// TODO: lists as well?
 				// TODO: https://learn.microsoft.com/en-us/power-apps/developer/data-platform/webapi/associate-disassociate-entities-using-web-api
